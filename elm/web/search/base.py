@@ -417,7 +417,33 @@ class PatchedSerpApiClient(SerpApiClient):
         Dict with the formatted response content
         """
         self.params_dict["output"] = "json"
-        return dict(json.loads((await self.async_get_response(path)).text))
+        response = await self.async_get_response(path)
+        data = json.loads(response.text)
+        self._raise_if_search_error(response, data)
+        return data
+
+    def _raise_if_search_error(self, response, data):
+        """Raise for SerpAPI failures but allow empty search results"""
+        _raise_if_auth_or_quota_error(response.status_code)
+        error = self._redact_api_key_from_error(data)
+
+        if _serpapi_reported_no_results(response.status_code, error):
+            logger.debug("SerpAPI: %s", error)
+            return
+
+        if response.is_error or error:
+            raise RuntimeError(
+                f"SerpAPI search failed (HTTP {response.status_code}): "
+                f"{error or response.reason_phrase}"
+            )
+
+    def _redact_api_key_from_error(self, data):
+        """Return the SerpAPI error message with the API key removed"""
+        error = str(data.get("error") or "")
+        api_key = self.params_dict.get("api_key")
+        if api_key:
+            return error.replace(api_key, "[REDACTED]")
+        return error
 
 
 def format_search_results(se_name, query, results, url_key, raw=False):
@@ -481,6 +507,31 @@ def _format_url_results(se_name, query, urls, raw=False):
     return [{"url": url, "query": query, "search_engine": se_name,
              "query_rank": rank,}
             for rank, url in enumerate(formatted_results, start=1)]
+
+
+def _raise_if_auth_or_quota_error(status_code):
+    """Raise for SerpAPI authentication or quota failures"""
+    if status_code == 401:
+        raise RuntimeError("SerpAPI authentication failed. Check "
+                           "your SerpAPI key.")
+
+    if status_code == 429:
+        raise RuntimeError("SerpAPI rate limit or quota exceeded.")
+
+
+def _serpapi_reported_no_results(status_code, error):
+    """Check whether SerpAPI reported a successful search with no hits"""
+    if status_code != 200 or not error:
+        return False
+
+    no_results_messages = (
+        "hasn't returned any results",
+        "did not return any results",
+        "no results found",
+    )
+    message = error.lower()
+    return any(msg in message for msg in no_results_messages)
+
 
 def _clean_search_result_url(url):
     """Normalize a search result URL"""
