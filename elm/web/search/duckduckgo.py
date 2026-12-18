@@ -97,13 +97,7 @@ class APIDuckDuckGoSearch(SearchEngineLinkSearch):
     async def _skip_exc_search(self, query, num_results=10, raw=False):
         """Sleep between DDG searches to avoid rate limiting"""
         async with _DDGS_SEMAPHORE:
-            try:
-                out = await self._search(query, num_results=num_results,
-                                         raw=raw)
-            except Exception as e:
-                logger.exception(e)
-                out = []
-
+            out = await super()._skip_exc_search(query, num_results, raw=raw)
             await self._sleep_after_query(query)
 
         return out
