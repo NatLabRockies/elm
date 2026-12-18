@@ -375,9 +375,10 @@ class APISerperSearch(APISearchEngineLinkSearch):
         async with httpx.AsyncClient(**c_kwargs) as client, _SERPER_SEMAPHORE:
             response = await client.post(self._URL, headers=headers,
                                          json=payload)
-            response.raise_for_status()
+            data = _checked_search_response(self._SE_NAME, response,
+                                            self.api_key)
             await asyncio.sleep(1)
 
-        results = response.json().get("organic", [])
+        results = data.get("organic", [])
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="link", raw=raw)

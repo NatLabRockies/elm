@@ -9,6 +9,7 @@ from tavily.errors import (UsageLimitExceededError, InvalidAPIKeyError,
                            BadRequestError, ForbiddenError)
 
 from elm.web.search.base import (APISearchEngineLinkSearch,
+                                 _checked_search_response,
                                  format_search_results)
 
 
@@ -59,25 +60,7 @@ class _PatchedTavilyClient(TavilyClient):
                                  timeout=timeout, proxies=self.proxies,
                                  verify=self.verify)
 
-        if response.status_code == 200:
-            return response.json()
-        else:
-            detail = ""
-            try:
-                detail = response.json().get("detail", {}).get("error", None)
-            except Exception:
-                pass
-
-            if response.status_code == 429:
-                raise UsageLimitExceededError(detail)
-            elif response.status_code in [403,432,433]:
-                raise ForbiddenError(detail)
-            elif response.status_code == 401:
-                raise InvalidAPIKeyError(detail)
-            elif response.status_code == 400:
-                raise BadRequestError(detail)
-            else:
-                raise response.raise_for_status()
+        return _checked_search_response("Tavily API", response, self.api_key)
 
     def _extract(self, urls, include_images=False, extract_depth="basic",
                  timeout=60, **kwargs):
