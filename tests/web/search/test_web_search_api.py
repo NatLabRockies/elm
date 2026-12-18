@@ -2,12 +2,15 @@
 """ELM Web searches using search engines tests"""
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 import elm.web.search.duckduckgo
 import elm.web.search.google
 from elm.web.search.base import (APISearchEngineLinkSearch,
+                                 PatchedSerpApiClient,
                                  SearchEngineLinkSearch,
                                  format_search_results,
                                  _format_url_results)
@@ -45,6 +48,45 @@ def test_no_api_key_var():
             return []
 
     assert MockAPISearchEngine().api_key is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, data, expected", [
+    (401, {"error": "Invalid key"}, "SerpAPI authentication failed"),
+    (429, {"error": "Too many requests"}, "rate limit or quota exceeded"),
+    (500, {}, "HTTP 500): Internal Server Error"),
+    (400, {"error": "No results found"}, "HTTP 400): No results found"),
+    (200, {"error": "Bad key TEST-KEY"}, "HTTP 200): Bad key [REDACTED]"),
+])
+async def test_async_get_dict_raises_for_search_errors(status, data, expected):
+    """Report SerpAPI failures without exposing the API key"""
+    client = PatchedSerpApiClient({"api_key": "TEST-KEY"})
+    client.async_get_response = AsyncMock(
+        return_value=httpx.Response(status, json=data)
+    )
+
+    with pytest.raises(RuntimeError) as exc:
+        await client.async_get_dict()
+
+    assert expected in str(exc.value)
+    assert "TEST-KEY" not in str(exc.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [
+    {"organic_results": [{"link": "https://example.com"}]},
+    {"error": "Google hasn't returned any results for this query."},
+    {"error": "Google did not return any results."},
+    {"error": "No results found"},
+])
+async def test_async_get_dict_returns_search_results(data):
+    """Preserve successful SerpAPI responses, including empty searches"""
+    client = PatchedSerpApiClient({"api_key": "TEST-KEY"})
+    client.async_get_response = AsyncMock(
+        return_value=httpx.Response(200, json=data)
+    )
+
+    assert await client.async_get_dict() == data
 
 
 def test_format_search_results_raw():
