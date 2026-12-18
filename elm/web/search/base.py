@@ -471,12 +471,6 @@ async def _navigate_to_se_url(page, se_url, timeout=90_000):
     await page.wait_for_load_state("networkidle", timeout=timeout)
 
 
-
-def _clean_search_result_url(url):
-    """Normalize a search result URL"""
-    return clean_json_escaped_url(url).replace("+", "%20")
-
-
 def _format_url_results(se_name, query, urls, raw=False):
     """Normalize URL-only search results into a consistent shape"""
     formatted_results = list(filter(None, (_clean_search_result_url(url)
@@ -487,3 +481,7 @@ def _format_url_results(se_name, query, urls, raw=False):
     return [{"url": url, "query": query, "search_engine": se_name,
              "query_rank": rank,}
             for rank, url in enumerate(formatted_results, start=1)]
+
+def _clean_search_result_url(url):
+    """Normalize a search result URL"""
+    return clean_json_escaped_url(url).replace("+", "%20")
