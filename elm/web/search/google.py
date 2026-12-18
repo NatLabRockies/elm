@@ -236,8 +236,16 @@ class APIGoogleCSESearch(APISearchEngineLinkSearch):
 
         search_args = {"q": query, "cx": self.cse_id, "num": num_results}
 
-        results = build(**build_args).cse().list(**search_args).execute()
-        results = (results or {}).get('items', [])
+        try:
+            data = build(**build_args).cse().list(**search_args).execute()
+        except HttpError as exc:
+            status = exc.status_code
+            data = {"error": exc.reason}
+        else:
+            status = 200
+
+        _raise_if_search_error(self._SE_NAME, status, data, self.api_key)
+        results = data.get("items", [])
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="link", raw=raw)
 
