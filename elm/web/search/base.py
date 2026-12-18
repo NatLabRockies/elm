@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """ELM Web Scraping - Base class for search engine search"""
 import os
-import json
 import random
 import asyncio
 import logging
-import re
 import time
 import requests
 import httpx
@@ -33,7 +31,9 @@ class SearchEngineLinkSearch(ABC):
     """Optional coroutine function called after every search attempt
 
     It is awaited once per query, whether the search returned results or
-    raised an error, with the keyword arguments ``engine`` (this
+    raised an error. A successful search with no hits reports an empty
+    list, whereas provider failures report an exception and no results.
+    The keyword arguments are ``engine`` (this
     instance), ``query``, ``num_results``, ``results`` (``None`` if the
     search failed), ``error`` (the exception, or ``None``), and
     ``seconds`` (how long the attempt took). It can be used to record
@@ -418,32 +418,8 @@ class PatchedSerpApiClient(SerpApiClient):
         """
         self.params_dict["output"] = "json"
         response = await self.async_get_response(path)
-        data = json.loads(response.text)
-        self._raise_if_search_error(response, data)
-        return data
-
-    def _raise_if_search_error(self, response, data):
-        """Raise for SerpAPI failures but allow empty search results"""
-        _raise_if_auth_or_quota_error(response.status_code)
-        error = self._redact_api_key_from_error(data)
-
-        if _serpapi_reported_no_results(response.status_code, error):
-            logger.debug("SerpAPI: %s", error)
-            return
-
-        if response.is_error or error:
-            raise RuntimeError(
-                f"SerpAPI search failed (HTTP {response.status_code}): "
-                f"{error or response.reason_phrase}"
-            )
-
-    def _redact_api_key_from_error(self, data):
-        """Return the SerpAPI error message with the API key removed"""
-        error = str(data.get("error") or "")
-        api_key = self.params_dict.get("api_key")
-        if api_key:
-            return error.replace(api_key, "[REDACTED]")
-        return error
+        return _checked_search_response("SerpAPI", response,
+                                        self.params_dict.get("api_key"))
 
 
 def format_search_results(se_name, query, results, url_key, raw=False):
@@ -512,20 +488,76 @@ def _format_url_results(se_name, query, urls, raw=False):
             for rank, url in enumerate(formatted_results, start=1)]
 
 
-def _raise_if_auth_or_quota_error(status_code):
-    """Raise for SerpAPI authentication or quota failures"""
+def _checked_search_response(provider, response, api_key):
+    """Validate a requests or httpx search response before reading hits"""
+    try:
+        data = response.json()
+    except ValueError:
+        if response.status_code == 200:
+            raise RuntimeError(f"{provider} returned invalid JSON") from None
+        data = {}
+
+    reason = (response.reason_phrase if isinstance(response, httpx.Response)
+              else response.reason)
+    _raise_if_search_error(provider, response.status_code, data, api_key,
+                           reason)
+    return data
+
+
+def _raise_if_search_error(provider, status_code, data, api_key, reason=""):
+    """Report HTTP and provider failures without exposing the API key"""
+    code, error = _search_error_details(provider, data)
+    if status_code == 200 and isinstance(code, int) and code >= 400:
+        status_code = code
+        reason = "Provider reported an error"
+
     if status_code == 401:
-        raise RuntimeError("SerpAPI authentication failed. Check "
-                           "your SerpAPI key.")
+        raise RuntimeError(f"{provider} authentication failed. Check "
+                           f"your {provider} key.")
 
-    if status_code == 429:
-        raise RuntimeError("SerpAPI rate limit or quota exceeded.")
+    if status_code == 429 or (provider == "Tavily API"
+                              and status_code in (432, 433)):
+        raise RuntimeError(f"{provider} rate limit or quota exceeded.")
+
+    if status_code == 200 and not error:
+        return
+
+    message = str(error or reason)
+    if api_key:
+        message = message.replace(api_key, "[REDACTED]")
+
+    if status_code == 200 and _reported_no_results(provider, message):
+        logger.debug("%s: %s", provider, message)
+        return
+
+    raise RuntimeError(f"{provider} search failed (HTTP {status_code}): "
+                       f"{message}")
 
 
-def _serpapi_reported_no_results(status_code, error):
-    """Check whether SerpAPI reported a successful search with no hits"""
-    if status_code != 200 or not error:
-        return False
+def _search_error_details(provider, data):
+    """Read the provider's error code and message from the JSON body"""
+    if not isinstance(data, dict):
+        return None, "Invalid search response"
+
+    code = None
+    error = data.get("error")
+    if provider == "Tavily API":
+        error = error or data.get("detail")
+    elif provider == "Google Serper API":
+        code = data.get("statusCode")
+        error = error or data.get("message")
+
+    if isinstance(error, dict):
+        code = code or error.get("code")
+        error = error.get("message") or error.get("error") or error
+
+    return code, error
+
+
+def _reported_no_results(provider, error):
+    """Check whether a successful search explicitly reported no hits"""
+    if provider != "SerpAPI":
+        return error.lower().rstrip(".") == "no results found"
 
     no_results_messages = (
         "hasn't returned any results",
