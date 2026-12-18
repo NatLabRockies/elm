@@ -95,7 +95,7 @@ class APIDuckDuckGoSearch(SearchEngineLinkSearch):
                                      url_key="href", raw=raw)
 
     async def _skip_exc_search(self, query, num_results=10, raw=False):
-        """Sleep between DDG searched to avoid rate limiting"""
+        """Sleep between DDG searches to avoid rate limiting"""
         async with _DDGS_SEMAPHORE:
             try:
                 out = await self._search(query, num_results=num_results,
