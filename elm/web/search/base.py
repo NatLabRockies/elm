@@ -492,7 +492,10 @@ def format_search_results(se_name, query, results, url_key, raw=False):
 
 async def _navigate_to_se_url(page, se_url, timeout=90_000):
     """Navigate to search engine url"""
-    await page.goto(se_url)
+    response = await page.goto(se_url)
+    if response is not None and response.status >= 400:
+        raise RuntimeError(f"Search page failed (HTTP {response.status}): "
+                           f"{response.status_text}")
     logger.trace("Waiting for load")
     await page.wait_for_load_state("networkidle", timeout=timeout)
 
