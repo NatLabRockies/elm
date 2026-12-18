@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """ELM Web Scraping - Base class for search engine search"""
 import os
-import json
 import random
 import asyncio
 import logging
-import re
 import time
 import requests
 import httpx
@@ -33,7 +31,9 @@ class SearchEngineLinkSearch(ABC):
     """Optional coroutine function called after every search attempt
 
     It is awaited once per query, whether the search returned results or
-    raised an error, with the keyword arguments ``engine`` (this
+    raised an error. A successful search with no hits reports an empty
+    list, whereas provider failures report an exception and no results.
+    The keyword arguments are ``engine`` (this
     instance), ``query``, ``num_results``, ``results`` (``None`` if the
     search failed), ``error`` (the exception, or ``None``), and
     ``seconds`` (how long the attempt took). It can be used to record
@@ -417,7 +417,9 @@ class PatchedSerpApiClient(SerpApiClient):
         Dict with the formatted response content
         """
         self.params_dict["output"] = "json"
-        return dict(json.loads((await self.async_get_response(path)).text))
+        response = await self.async_get_response(path)
+        return _checked_search_response("SerpAPI", response,
+                                        self.params_dict.get("api_key"))
 
 
 def format_search_results(se_name, query, results, url_key, raw=False):
@@ -466,15 +468,12 @@ def format_search_results(se_name, query, results, url_key, raw=False):
 
 async def _navigate_to_se_url(page, se_url, timeout=90_000):
     """Navigate to search engine url"""
-    await page.goto(se_url)
+    response = await page.goto(se_url)
+    if response is not None and response.status >= 400:
+        raise RuntimeError(f"Search page failed (HTTP {response.status}): "
+                           f"{response.status_text}")
     logger.trace("Waiting for load")
     await page.wait_for_load_state("networkidle", timeout=timeout)
-
-
-
-def _clean_search_result_url(url):
-    """Normalize a search result URL"""
-    return clean_json_escaped_url(url).replace("+", "%20")
 
 
 def _format_url_results(se_name, query, urls, raw=False):
@@ -487,3 +486,88 @@ def _format_url_results(se_name, query, urls, raw=False):
     return [{"url": url, "query": query, "search_engine": se_name,
              "query_rank": rank,}
             for rank, url in enumerate(formatted_results, start=1)]
+
+
+def _checked_search_response(provider, response, api_key):
+    """Validate a requests or httpx search response before reading hits"""
+    try:
+        data = response.json()
+    except ValueError:
+        if response.status_code == 200:
+            raise RuntimeError(f"{provider} returned invalid JSON") from None
+        data = {}
+
+    reason = (response.reason_phrase if isinstance(response, httpx.Response)
+              else response.reason)
+    _raise_if_search_error(provider, response.status_code, data, api_key,
+                           reason)
+    return data
+
+
+def _raise_if_search_error(provider, status_code, data, api_key, reason=""):
+    """Report HTTP and provider failures without exposing the API key"""
+    code, error = _search_error_details(provider, data)
+    if status_code == 200 and isinstance(code, int) and code >= 400:
+        status_code = code
+        reason = "Provider reported an error"
+
+    if status_code == 401:
+        raise RuntimeError(f"{provider} authentication failed. Check "
+                           f"your {provider} key.")
+
+    if status_code == 429 or (provider == "Tavily API"
+                              and status_code in (432, 433)):
+        raise RuntimeError(f"{provider} rate limit or quota exceeded.")
+
+    if status_code == 200 and not error:
+        return
+
+    message = str(error or reason)
+    if api_key:
+        message = message.replace(api_key, "[REDACTED]")
+
+    if status_code == 200 and _reported_no_results(provider, message):
+        logger.debug("%s: %s", provider, message)
+        return
+
+    raise RuntimeError(f"{provider} search failed (HTTP {status_code}): "
+                       f"{message}")
+
+
+def _search_error_details(provider, data):
+    """Read the provider's error code and message from the JSON body"""
+    if not isinstance(data, dict):
+        return None, "Invalid search response"
+
+    code = None
+    error = data.get("error")
+    if provider == "Tavily API":
+        error = error or data.get("detail")
+    elif provider == "Google Serper API":
+        code = data.get("statusCode")
+        error = error or data.get("message")
+
+    if isinstance(error, dict):
+        code = code or error.get("code")
+        error = error.get("message") or error.get("error") or error
+
+    return code, error
+
+
+def _reported_no_results(provider, error):
+    """Check whether a successful search explicitly reported no hits"""
+    if provider != "SerpAPI":
+        return error.lower().rstrip(".") == "no results found"
+
+    no_results_messages = (
+        "hasn't returned any results",
+        "did not return any results",
+        "no results found",
+    )
+    message = error.lower()
+    return any(msg in message for msg in no_results_messages)
+
+
+def _clean_search_result_url(url):
+    """Normalize a search result URL"""
+    return clean_json_escaped_url(url).replace("+", "%20")

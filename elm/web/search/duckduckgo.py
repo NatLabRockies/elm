@@ -11,6 +11,7 @@ from elm.web.search.base import (PlaywrightSearchEngineLinkSearch,
                                  PatchedSerpApiClient,
                                  SearchEngineLinkSearch,
                                  format_search_results)
+from elm.web.search.dux import _ddgs_text
 
 
 logger = logging.getLogger(__name__)
@@ -87,23 +88,16 @@ class APIDuckDuckGoSearch(SearchEngineLinkSearch):
         """Search web for links related to a query"""
 
         ddgs = DDGS(timeout=self.timeout, verify=self.verify)
-        results = ddgs.text(query, region=self.region,
-                            backend="duckduckgo",
-                            num_results=num_results)
+        results = _ddgs_text(ddgs, query, region=self.region,
+                             backend="duckduckgo", num_results=num_results)
 
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="href", raw=raw)
 
     async def _skip_exc_search(self, query, num_results=10, raw=False):
-        """Sleep between DDG searched to avoid rate limiting"""
+        """Sleep between DDG searches to avoid rate limiting"""
         async with _DDGS_SEMAPHORE:
-            try:
-                out = await self._search(query, num_results=num_results,
-                                         raw=raw)
-            except Exception as e:
-                logger.exception(e)
-                out = []
-
+            out = await super()._skip_exc_search(query, num_results, raw=raw)
             await self._sleep_after_query(query)
 
         return out

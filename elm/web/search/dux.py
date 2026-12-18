@@ -3,6 +3,7 @@
 import logging
 
 from ddgs import DDGS
+from ddgs.exceptions import DDGSException
 
 from elm.web.search.base import SearchEngineLinkSearch, format_search_results
 
@@ -72,12 +73,22 @@ class DuxDistributedGlobalSearch(SearchEngineLinkSearch):
         """Search web for links related to a query"""
 
         ddgs = DDGS(timeout=self.timeout, verify=self.verify)
-        results = ddgs.text(query, region=self.region,
-                            safesearch=self.safesearch,
-                            timelimit=self.timelimit,
-                            page=self.page,
-                            backend=self.backend,
-                            max_results=num_results)
+        results = _ddgs_text(ddgs, query, region=self.region,
+                             safesearch=self.safesearch,
+                             timelimit=self.timelimit,
+                             page=self.page,
+                             backend=self.backend,
+                             max_results=num_results)
 
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="href", raw=raw)
+
+
+def _ddgs_text(ddgs, query, **kwargs):
+    """Treat only the DDGS no-results exception as an empty search"""
+    try:
+        return ddgs.text(query, **kwargs)
+    except DDGSException as exc:
+        if str(exc) == "No results found.":
+            return []
+        raise

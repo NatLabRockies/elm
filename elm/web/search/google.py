@@ -9,11 +9,14 @@ from contextlib import asynccontextmanager
 import httpx
 from camoufox.async_api import AsyncCamoufox
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from elm.web.search.base import (PlaywrightSearchEngineLinkSearch,
                                  APISearchEngineLinkSearch,
                                  PatchedSerpApiClient,
+                                 _checked_search_response,
+                                 _raise_if_search_error,
                                  format_search_results)
 
 
@@ -236,8 +239,16 @@ class APIGoogleCSESearch(APISearchEngineLinkSearch):
 
         search_args = {"q": query, "cx": self.cse_id, "num": num_results}
 
-        results = build(**build_args).cse().list(**search_args).execute()
-        results = (results or {}).get('items', [])
+        try:
+            data = build(**build_args).cse().list(**search_args).execute()
+        except HttpError as exc:
+            status = exc.status_code
+            data = {"error": exc.reason}
+        else:
+            status = 200
+
+        _raise_if_search_error(self._SE_NAME, status, data, self.api_key)
+        results = data.get("items", [])
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="link", raw=raw)
 
@@ -375,9 +386,10 @@ class APISerperSearch(APISearchEngineLinkSearch):
         async with httpx.AsyncClient(**c_kwargs) as client, _SERPER_SEMAPHORE:
             response = await client.post(self._URL, headers=headers,
                                          json=payload)
-            response.raise_for_status()
+            data = _checked_search_response(self._SE_NAME, response,
+                                            self.api_key)
             await asyncio.sleep(1)
 
-        results = response.json().get("organic", [])
+        results = data.get("organic", [])
         return format_search_results(self._SE_NAME, query, results,
                                      url_key="link", raw=raw)
