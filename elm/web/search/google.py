@@ -9,11 +9,14 @@ from contextlib import asynccontextmanager
 import httpx
 from camoufox.async_api import AsyncCamoufox
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from elm.web.search.base import (PlaywrightSearchEngineLinkSearch,
                                  APISearchEngineLinkSearch,
                                  PatchedSerpApiClient,
+                                 _checked_search_response,
+                                 _raise_if_search_error,
                                  format_search_results)
 
 
