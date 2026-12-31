@@ -21,6 +21,7 @@ from elm.web.search.google import (APIGoogleCSESearch, APISerperSearch,
                                    CamoufoxGoogleLinkSearch,
                                    PlaywrightGoogleCSELinkSearch,
                                    PlaywrightGoogleLinkSearch)
+from elm.web.search.keenable import APIKeenableSearch
 from elm.web.search.tavily import APITavilySearch
 from elm.web.search.yahoo import PlaywrightYahooLinkSearch, SerpAPIYahooSearch
 from elm.exceptions import ELMKeyError, ELMInputError
@@ -45,6 +46,8 @@ SEARCH_ENGINE_OPTIONS = {
     "SerpAPIGoogleLightSearch": _SE_OPT(SerpAPIGoogleLightSearch, False,
                                         "google_light_serpapi_kwargs"),
     "APITavilySearch": _SE_OPT(APITavilySearch, False, "tavily_api_kwargs"),
+    "APIKeenableSearch": _SE_OPT(APIKeenableSearch, False,
+                                   "keenable_api_kwargs"),
     "SerpAPIBingSearch": _SE_OPT(SerpAPIBingSearch, False,
                                      "bing_serpapi_kwargs"),
     "SerpAPIYahooSearch": _SE_OPT(SerpAPIYahooSearch, False,

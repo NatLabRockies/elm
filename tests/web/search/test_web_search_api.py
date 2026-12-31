@@ -12,6 +12,7 @@ from googleapiclient.errors import HttpError
 import elm.web.search.duckduckgo
 import elm.web.search.dux
 import elm.web.search.google
+import elm.web.search.keenable
 import elm.web.search.tavily
 from elm.web.search.base import (APISearchEngineLinkSearch,
                                  PatchedSerpApiClient,
@@ -377,3 +378,37 @@ async def _check_search_response(engine, expected):
 
 if __name__ == "__main__":
     pytest.main(["-q", "--show-capture=all", Path(__file__), "-rapP"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, data, expected", [
+    (401, {"error": {"message": "Authentication failed"}},
+     "authentication failed"),
+    (429, {}, "rate limit or quota exceeded"),
+    (200, {"results": []}, []),
+    (200, {"results": [{"title": "x", "url": "https://example.com",
+                       "snippet": "s"}]},
+     ["https://example.com"]),
+])
+async def test_keenable_search_response(monkeypatch, status, data, expected):
+    """Send the Keenable key in X-API-Key and read the results list"""
+    response = Mock(status_code=status, reason="Bad Request")
+    response.json.return_value = data
+    post = Mock(return_value=response)
+    monkeypatch.setattr(elm.web.search.keenable.requests, "post", post)
+    engine = elm.web.search.keenable.APIKeenableSearch(api_key="TEST-KEY")
+
+    await _check_search_response(engine, expected)
+
+    assert post.call_args.args[0] == "https://api.keenable.ai/v1/search"
+    assert post.call_args.kwargs["headers"]["X-API-Key"] == "TEST-KEY"
+    assert post.call_args.kwargs["json"]["query"] == "query"
+
+
+def test_keenable_is_selectable_and_defaults_unchanged():
+    """Keenable is an option by name; the default engines stay as they are"""
+    from elm.web.search.run import SEARCH_ENGINE_OPTIONS, _DEFAULT_SE
+
+    option = SEARCH_ENGINE_OPTIONS["APIKeenableSearch"]
+    assert option.se_class is elm.web.search.keenable.APIKeenableSearch
+    assert "APIKeenableSearch" not in _DEFAULT_SE
